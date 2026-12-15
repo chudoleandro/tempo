@@ -1,0 +1,1760 @@
+<!DOCTYPE html>
+<html lang="pt-BR" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#070b14" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="STORMGUARD" />
+  <title>STORMGUARD // Muralha Tática de Limeira</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700;800&display=swap" rel="stylesheet" />
+
+  <!-- Leaflet.js (Mapa Central Interativo) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <!-- Chart.js (Gráficos Meteorológicos) -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    body {
+      background-color: #070b14;
+      color: #f3f4f6;
+      background-image:
+        radial-gradient(circle at 50% 0%, rgba(0, 212, 255, 0.08), transparent 45%),
+        linear-gradient(to right, rgba(31, 41, 55, 0.25) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(31, 41, 55, 0.25) 1px, transparent 1px);
+      background-size: 100% 100%, 36px 36px, 36px 36px;
+    }
+
+    #radarMap {
+      height: 680px;
+      width: 100%;
+      z-index: 10;
+      background: #090d16;
+    }
+
+    .tactical-map-viewport {
+      height: 680px;
+      width: 100%;
+      position: relative;
+      background-color: #070d19;
+      background-image:
+        radial-gradient(circle at 50% 50%, rgba(0, 212, 255, 0.14), transparent 68%),
+        linear-gradient(to right, rgba(56, 189, 248, 0.09) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(56, 189, 248, 0.09) 1px, transparent 1px);
+      background-size: 100% 100%, 48px 48px, 48px 48px;
+    }
+
+    @media (max-width: 768px) {
+      #radarMap,
+      .tactical-map-viewport {
+        height: 490px;
+      }
+    }
+
+    .leaflet-container {
+      font-family: 'Inter', sans-serif !important;
+    }
+
+    .soldier-marker-wrap {
+      background: transparent !important;
+      border: none !important;
+    }
+
+    @keyframes pulseRadar {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.06); opacity: 0.85; }
+    }
+
+    @keyframes cloudDrift {
+      0%, 100% { transform: translate(0px, 0px); }
+      50% { transform: translate(6px, -3px); }
+    }
+
+    .cloud-formation-anim {
+      animation: cloudDrift 7s ease-in-out infinite;
+    }
+
+    .pulse-threat {
+      animation: pulseRadar 1.4s infinite ease-in-out;
+    }
+
+    /* Scrollbar discreta */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0a0e17; }
+    ::-webkit-scrollbar-thumb { background: #1f2937; border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #00D4FF; }
+
+    /* Grade tática do mapa georreferenciado em tempo real */
+    .tactical-grid-bg {
+      background-color: #070d19;
+      background-image:
+        radial-gradient(circle at 50% 50%, rgba(0, 212, 255, 0.11), transparent 65%),
+        linear-gradient(to right, rgba(56, 189, 248, 0.08) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(56, 189, 248, 0.08) 1px, transparent 1px);
+      background-size: 100% 100%, 48px 48px, 48px 48px;
+    }
+
+    /* Esconde imagens de tiles bloqueados (403 / Zoom Not Supported) do Leaflet */
+    #radarMap img.leaflet-tile {
+      opacity: 0 !important;
+      visibility: hidden !important;
+    }
+    #radarMap .leaflet-tile-pane {
+      background: transparent !important;
+    }
+  </style>
+</head>
+<body class="min-h-screen antialiased selection:bg-cyan-500/30 selection:text-cyan-200">
+
+  <!-- ======================================================================= -->
+  <!-- BARRA SUPERIOR DE COMANDO (HEADER)                                      -->
+  <!-- ======================================================================= -->
+  <header class="sticky top-0 z-40 bg-[#0a0e17]/95 backdrop-blur-md border-b border-gray-800/90 px-4 py-3">
+    <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
+      <!-- Identidade do Sistema -->
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-500/20 to-emerald-500/20 border border-[#00D4FF]/50 flex items-center justify-center text-xl shadow-lg shadow-cyan-500/10">
+          🛡️
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="text-base sm:text-lg font-extrabold tracking-wider text-white">
+              STORMGUARD <span class="text-[#00D4FF]">LIMEIRA</span>
+            </h1>
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-emerald-500/15 text-[#00FF9C] border border-[#00FF9C]/40">
+              AO VIVO • GRÁTIS
+            </span>
+          </div>
+          <p id="headerLocationLabel" class="text-xs text-gray-400">
+            Escudo Tático: 9 Cidades Soldados protegendo Limeira - SP
+          </p>
+        </div>
+      </div>
+
+      <!-- Controles de Operação -->
+      <div class="flex flex-wrap items-center gap-2">
+        <!-- Relógio e Próxima Varredura -->
+        <div class="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#111827] border border-gray-800 text-xs font-mono">
+          <span class="w-2 h-2 rounded-full bg-[#00FF9C] animate-ping"></span>
+          <span id="liveClock" class="text-white font-bold">--:--:--</span>
+          <span class="text-gray-600">|</span>
+          <span class="text-gray-400">Sync: <strong id="syncCountdown" class="text-[#00D4FF]">01:00</strong></span>
+          <button id="fastPollBtn" onclick="cyclePollInterval()" class="px-1.5 py-0.5 rounded bg-cyan-500/15 hover:bg-cyan-500/25 border border-[#00D4FF]/40 text-[10px] font-mono font-bold text-[#00D4FF] transition" title="Alternar velocidade de análise (60s / 30s / 15s)">
+            ⚡60s
+          </button>
+        </div>
+
+        <!-- Botão Simular Tempestade -->
+        <button id="simulateBtn" onclick="toggleStormSimulation()" class="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/50 text-xs font-bold text-amber-300 transition">
+          <span>⛈️</span>
+          <span id="simulateBtnLabel">Simular Tempestade</span>
+        </button>
+
+        <!-- Botão Instalar como App no Celular (PWA) -->
+        <button id="installAppBtn" onclick="installMobileApp()" class="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-400/50 text-xs font-bold text-indigo-200 transition" title="Instalar STORMGUARD na tela inicial do celular">
+          <span>📲</span>
+          <span id="installAppLabel">Baixar App</span>
+        </button>
+
+        <!-- Botão Rápido de Alerta WhatsApp (Ativado ao captar tempestade rumo a Limeira) -->
+        <button id="headerWhatsAppAlertBtn" onclick="shareWhatsAppAlert()" class="hidden items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 border border-emerald-300/60 text-xs font-extrabold text-white shadow-lg shadow-emerald-900/50 animate-pulse transition">
+          <span>📲</span>
+          <span>Enviar Alerta WhatsApp</span>
+        </button>
+
+        <!-- Botão Sirene Sonora -->
+        <button id="soundToggleBtn" onclick="toggleAudioAlert()" class="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#111827] hover:bg-gray-800 border border-gray-700 text-xs font-semibold text-gray-300 transition" title="Ativar/Silenciar Alerta Sonoro">
+          <span id="soundIcon">🔔</span>
+          <span class="hidden md:inline" id="soundLabel">Alerta Sonoro</span>
+        </button>
+
+        <!-- Botão Atualizar Agora -->
+        <button onclick="manualRefreshNow()" class="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-[#00D4FF]/50 text-xs font-bold text-[#00D4FF] transition">
+          <span id="refreshIcon">🔄</span>
+          <span>Atualizar</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ======================================================================= -->
+  <!-- BANNER CRÍTICO DE TEMPESTADE EM ROTA PARA LIMEIRA (ETA & ORIGEM)        -->
+  <!-- ======================================================================= -->
+  <div id="criticalAlertBanner" class="hidden max-w-7xl mx-auto px-4 pt-4">
+    <div class="rounded-2xl bg-gradient-to-r from-red-950/90 via-red-900/80 to-amber-950/90 border-2 border-[#FF3B5C] p-4 shadow-2xl shadow-red-950/60">
+      <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div class="flex items-start gap-3.5">
+          <div class="text-3xl sm:text-4xl animate-bounce">🚨</div>
+          <div>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="px-2.5 py-0.5 rounded-md bg-[#FF3B5C] text-white text-[11px] font-mono font-extrabold uppercase tracking-wider">
+                ALERTA DE IMPACTO EM LIMEIRA
+              </span>
+              <span id="alertOriginBadge" class="px-2.5 py-0.5 rounded-md bg-black/50 text-amber-300 border border-amber-400/40 text-xs font-mono font-bold">
+                Origem: --
+              </span>
+            </div>
+            <h2 id="criticalAlertTitle" class="text-base sm:text-lg font-extrabold text-white mt-1">
+              Tempestade severa detectada na muralha com deslocamento para Limeira!
+            </h2>
+            <p id="criticalAlertDesc" class="text-xs sm:text-sm text-red-100 mt-0.5">
+              Analisando vetor de vento, rajadas e tempo de chegada...
+            </p>
+          </div>
+        </div>
+
+        <!-- Caixa de Tempo Estimado de Chegada (ETA) -->
+        <div class="flex items-center gap-3 bg-black/50 border border-red-400/40 rounded-xl px-4 py-3 shrink-0">
+          <div class="text-right">
+            <div class="text-[10px] font-mono uppercase text-red-300">Chegada Estimada em Limeira</div>
+            <div id="criticalEtaValue" class="text-2xl sm:text-3xl font-mono font-extrabold text-[#00FF9C]">
+              -- min
+            </div>
+            <div id="criticalSpeedInfo" class="text-[11px] font-mono text-gray-300">
+              Vel: -- km/h • Dist: -- km
+            </div>
+          </div>
+          <button onclick="shareWhatsAppAlert()" class="px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 border border-emerald-300/50 text-white text-xs font-extrabold transition shadow-lg whitespace-nowrap">
+            📲 Enviar Alerta WhatsApp
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================= -->
+  <!-- CONTEÚDO PRINCIPAL                                                      -->
+  <!-- ======================================================================= -->
+  <main class="max-w-7xl mx-auto px-4 py-5 space-y-5">
+
+    <!-- ===================================================================== -->
+    <!-- SEÇÃO CENTRAL: MAPA TÁTICO EM TEMPO REAL + INSPEÇÃO DA CIDADE CLICADA -->
+    <!-- ===================================================================== -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+
+      <!-- MAPA CENTRAL DA MURALHA (8 COLUNAS) -->
+      <div class="lg:col-span-8 bg-[#111827]/95 border border-cyan-500/30 rounded-2xl overflow-hidden shadow-2xl flex flex-col">
+        <!-- Cabeçalho do Mapa -->
+        <div class="px-4 py-3 bg-[#0d1322] border-b border-gray-800 flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <span class="text-lg">🗺️</span>
+            <div>
+              <h2 class="text-sm font-extrabold text-white uppercase tracking-wide">
+                Mapa Central da Muralha // 9 Cidades Soldados
+              </h2>
+              <p class="text-[11px] text-gray-400">
+                Clique em qualquer cidade no mapa para ver o clima em tempo real e rota de tempestade
+              </p>
+            </div>
+          </div>
+
+          <!-- Controles do Radar RainViewer -->
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button onclick="zoomMapBy(1.2)" class="px-2 py-1.5 rounded-lg bg-gray-800 hover:bg-gray-700 border border-gray-700 text-xs font-mono font-bold text-cyan-300 transition" title="Aproximar Zoom">
+              ＋
+            </button>
+            <button onclick="zoomMapBy(0.83)" class="px-2 py-1.5 rounded-lg bg-gray-800 hover:bg-gray-700 border border-gray-700 text-xs font-mono font-bold text-cyan-300 transition" title="Afastar Zoom">
+              －
+            </button>
+            <button onclick="focusLimeiraShield()" class="px-2.5 py-1.5 rounded-lg bg-gray-800 hover:bg-gray-700 border border-gray-700 text-xs font-semibold text-cyan-300 transition">
+              🎯 Resetar
+            </button>
+            <button id="toggleCloudsBtn" onclick="toggleMapLayer('clouds')" class="px-2.5 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/50 text-xs font-semibold text-sky-200 transition">
+              ☁️ Nuvens
+            </button>
+            <button id="toggleRadarLayerBtn" onclick="toggleMapLayer('radar')" class="px-2.5 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-[#00D4FF]/40 text-xs font-mono font-bold text-[#00D4FF] transition">
+              📡 Radar
+            </button>
+            <span id="radarTimestamp" class="text-[11px] font-mono text-gray-400 hidden xl:inline">--:--</span>
+          </div>
+        </div>
+        <!-- Container do Mapa Interativo Real (Arrastar, Zoom, Camadas e Pins Clicáveis) -->
+      <div id="interactiveMapBox" class="tactical-map-viewport overflow-visible select-none cursor-grab">
+        <div id="radarMap" class="w-full h-full pointer-events-none"></div>
+
+        <!-- Viewport Transformável (Pan & Zoom em Tempo Real) -->
+        <div id="mapCameraStage" class="w-full h-full relative pointer-events-none overflow-visible" style="transform-origin: 50% 50%; transition: transform 0.12s ease-out;">
+          <!-- Camada SVG Geográfica & Tática Real (rodovias, eixos, coordenadas, nuvens reais e muralha) -->
+          <svg id="tacticalSvgOverlay" class="w-full h-full block pointer-events-none overflow-visible" viewBox="0 0 800 540" preserveAspectRatio="none"></svg>
+
+          <!-- Camada de Pins Clicáveis em Tempo Real -->
+          <div id="tacticalPinsLayer" class="absolute inset-0 overflow-visible pointer-events-auto"></div>
+        </div>
+      </div>
+
+          <!-- Tooltip Flutuante ao Passar o Mouse sobre uma Cidade -->
+          <div id="mapHoverTooltip" class="hidden pointer-events-none absolute top-3 right-3 z-30 bg-[#0a0e17]/95 backdrop-blur-md border border-[#00D4FF]/50 rounded-xl px-3.5 py-2.5 text-xs shadow-2xl max-w-xs">
+            <div id="hoverTooltipTitle" class="font-extrabold text-white text-sm">--</div>
+            <div id="hoverTooltipSub" class="text-[11px] font-mono text-cyan-300 mt-0.5">--</div>
+            <div id="hoverTooltipStats" class="text-[11px] text-gray-300 mt-1.5 space-y-0.5"></div>
+          </div>
+
+          <!-- Legenda Flutuante no Mapa -->
+          <div class="absolute bottom-3 left-3 z-30 bg-[#0a0e17]/90 backdrop-blur-md border border-gray-800 rounded-xl px-3 py-2 text-[11px] space-y-1 shadow-xl">
+            <div class="font-bold text-cyan-300">🛡️ Arraste para mover • Scroll ou ＋/－ para zoom</div>
+            <div class="text-gray-300">☁️ Nuvens Baixas, Médias e Altas (Cirros/Cumulus/Stratus)</div>
+          <div class="text-[11px] text-gray-300">☁️ Nuvens Baixas, Médias e Altas (Cirros/Cumulus/Stratus)</div>
+          <div id="mapCameraReadout" class="text-[10px] font-mono text-gray-400">Zoom: 1.0x • Centro: Limeira & 9 Soldados</div>
+        </div>
+      </div>
+
+      <!-- PAINEL DIREITO: DETALHES DA CIDADE CLICADA + STATUS DE LIMEIRA (4 COLUNAS) -->
+      <div class="lg:col-span-4 flex flex-col gap-5">
+
+        <!-- CARD DA CIDADE SELECIONADA (CLICÁVEL NO MAPA OU NOS CARDS) -->
+        <div id="selectedCityPanel" class="bg-[#111827]/95 border border-[#00D4FF]/40 rounded-2xl p-5 shadow-xl flex-1 flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between gap-2 pb-3 border-b border-gray-800">
+              <div>
+                <span id="selectedCityRoleBadge" class="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold uppercase bg-cyan-500/15 text-[#00D4FF] border border-[#00D4FF]/40">
+                  SOLDADO DA MURALHA
+                </span>
+                <h3 id="selectedCityName" class="text-xl font-extrabold text-white mt-1">
+                  Limeira
+                </h3>
+                <p id="selectedCityRelation" class="text-xs text-gray-400">
+                  Centro Protegido • Setor Central
+                </p>
+              </div>
+              <div id="selectedCityEmoji" class="text-5xl select-none">
+                ⛅
+              </div>
+            </div>
+
+            <!-- Condição Atual em Destaque -->
+            <div class="mt-4 p-3.5 rounded-xl bg-gray-900/90 border border-gray-800 flex items-center justify-between">
+              <div>
+                <div class="text-[11px] text-gray-400">Condição em Tempo Real</div>
+                <div id="selectedCityCondition" class="text-sm font-bold text-white mt-0.5">
+                  Carregando telemetria...
+                </div>
+              </div>
+              <div class="text-right">
+                <div id="selectedCityTemp" class="text-2xl font-mono font-extrabold text-[#00D4FF]">
+                  --°C
+                </div>
+                <div id="selectedCityRiskBadge" class="text-xs font-mono font-bold text-[#00FF9C]">
+                  Risco: 0%
+                </div>
+              </div>
+            </div>
+
+            <!-- Grade de Sensores da Cidade Clicada -->
+            <div class="grid grid-cols-2 gap-2.5 mt-3">
+              <div class="p-3 rounded-xl bg-gray-900/70 border border-gray-800">
+                <div class="text-[11px] text-gray-400">💧 Chuva (15 min)</div>
+                <div id="selectedCityRain" class="text-base font-mono font-bold text-white mt-0.5">0.0 mm</div>
+              </div>
+              <div class="p-3 rounded-xl bg-gray-900/70 border border-gray-800">
+                <div class="text-[11px] text-gray-400">💨 Vento / Rajadas</div>
+                <div id="selectedCityWind" class="text-base font-mono font-bold text-white mt-0.5">-- km/h</div>
+              </div>
+              <div class="p-3 rounded-xl bg-gray-900/70 border border-gray-800">
+                <div class="text-[11px] text-gray-400">🧭 Direção do Vento</div>
+                <div id="selectedCityWindDir" class="text-base font-mono font-bold text-cyan-300 mt-0.5">--</div>
+              </div>
+              <div class="p-3 rounded-xl bg-gray-900/70 border border-gray-800">
+                <div class="text-[11px] text-gray-400">⚡ Energia CAPE</div>
+                <div id="selectedCityCape" class="text-base font-mono font-bold text-amber-300 mt-0.5">-- J/kg</div>
+              </div>
+              <div class="col-span-2 p-3 rounded-xl bg-gray-900/80 border border-sky-500/30 space-y-2">
+                <div class="flex items-center justify-between">
+                  <div class="text-[11px] font-bold text-sky-200">☁️ Camadas Completas de Nuvens</div>
+                  <div id="selectedCityClouds" class="text-sm font-mono font-extrabold text-sky-300">--%</div>
+                </div>
+                <div id="selectedCityCloudBreakdown" class="grid grid-cols-3 gap-1.5 text-[10px] font-mono text-gray-300">
+                  <div class="p-1.5 rounded bg-slate-950/80 border border-gray-800">Baixas: <strong id="cloudLowVal" class="text-white">--%</strong></div>
+                  <div class="p-1.5 rounded bg-slate-950/80 border border-gray-800">Médias: <strong id="cloudMidVal" class="text-white">--%</strong></div>
+                  <div class="p-1.5 rounded bg-slate-950/80 border border-gray-800">Altas: <strong id="cloudHighVal" class="text-white">--%</strong></div>
+                </div>
+                <div class="flex items-center justify-between text-[10px] font-mono text-gray-400 pt-0.5">
+                  <span>Umidade: <strong id="selectedCityHumidity" class="text-emerald-300">--%</strong></span>
+              <div class="col-span-2 p-2.5 rounded-xl bg-gray-900/70 border border-gray-800 flex items-center justify-between">
+                <div class="text-[11px] text-gray-400">☁️ Cobertura de Nuvens Real</div>
+                <div id="selectedCityClouds" class="text-sm font-mono font-bold text-sky-300">--%</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Análise de Trajetória dessa Cidade para Limeira -->
+          <div id="selectedCityTrajectoryBox" class="mt-4 p-3.5 rounded-xl bg-gray-900 border border-gray-800 space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="text-[11px] font-mono uppercase text-gray-400">Chuva em Formação & Rota para Limeira</div>
+              <span id="selectedCityRouteBadge" class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-gray-800 text-gray-300">
+                ANÁLISE
+              </span>
+            </div>
+            <div id="selectedCityTrajectoryText" class="text-xs font-semibold text-gray-200 mt-1">
+              Selecione um soldado no mapa para verificar se a chuva em formação vem para Limeira.
+            </div>
+            <div id="selectedCityFormationDetail" class="text-[11px] font-mono text-gray-400">
+              --
+            </div>
+          </div>
+        </div>
+
+        <!-- RESUMO RÁPIDO DO CENTRO (LIMEIRA) -->
+        <div class="bg-[#111827]/95 border border-gray-800 rounded-2xl p-4">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <span class="text-lg">🎯</span>
+              <div>
+                <div class="text-xs font-bold text-white">Status Atual em Limeira (Centro)</div>
+                <div id="limeiraSummaryText" class="text-[11px] text-gray-400">Monitorando pressão e umidade...</div>
+              </div>
+            </div>
+            <button onclick="selectCityById('limeira')" class="px-2.5 py-1.5 rounded-lg bg-gray-800 hover:bg-gray-700 text-xs font-semibold text-cyan-300 transition">
+              Ver Limeira
+            </button>
+          </div>
+          <div class="grid grid-cols-3 gap-2 mt-3 text-center font-mono">
+            <div class="p-2 rounded-lg bg-gray-900/90 border border-gray-800">
+              <div class="text-[10px] text-gray-400">TEMP</div>
+              <div id="limeiraTempMini" class="text-sm font-bold text-white">--°C</div>
+            </div>
+            <div class="p-2 rounded-lg bg-gray-900/90 border border-gray-800">
+              <div class="text-[10px] text-gray-400">PRESSÃO</div>
+              <div id="limeiraPressureMini" class="text-sm font-bold text-[#00D4FF]">---- hPa</div>
+            </div>
+            <div class="p-2 rounded-lg bg-gray-900/90 border border-gray-800">
+              <div class="text-[10px] text-gray-400">UMIDADE</div>
+              <div id="limeiraHumidityMini" class="text-sm font-bold text-[#00FF9C]">--%</div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- SEÇÃO 2: OS 9 SOLDADOS DA MURALHA EM TEMPO REAL (CLICÁVEIS)           -->
+    <!-- ===================================================================== -->
+    <section class="bg-[#111827]/95 border border-gray-800 rounded-2xl p-5 shadow-xl">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-gray-800">
+        <div>
+          <h2 class="text-sm sm:text-base font-extrabold text-white uppercase tracking-wide flex items-center gap-2">
+            <span>⚔️</span> Pelotão da Muralha // 9 Cidades Soldados ao Redor de Limeira
+          </h2>
+          <p class="text-xs text-gray-400 mt-0.5">
+            Monitoramento simultâneo com emojis ao vivo. Clique em qualquer cidade para inspecionar no painel acima e centralizar no mapa.
+          </p>
+        </div>
+        <div id="shieldOverallBadge" class="px-3 py-1 rounded-full text-xs font-mono font-bold bg-[#00FF9C]/15 text-[#00FF9C] border border-[#00FF9C]/40 self-start sm:self-auto">
+          🛡️ DEFESA CIVIL: OBSERVAÇÃO
+        </div>
+      </div>
+
+      <!-- Grade das 9 Cidades Soldados -->
+      <div id="soldiersGrid" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 mt-4">
+        <!-- Renderizado dinamicamente via JavaScript -->
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- SEÇÃO 3: GRÁFICO DE INSTABILIDADE (LIMEIRA) + LOG TÁTICO DE EVENTOS   -->
+    <!-- ===================================================================== -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <!-- Gráfico Horário -->
+      <div class="lg:col-span-7 bg-[#111827]/95 border border-gray-800 rounded-2xl p-5">
+        <div class="flex items-center justify-between mb-3">
+          <div>
+            <h3 class="text-sm font-extrabold text-white uppercase">📈 Tendência de Chuva & Rajadas em Limeira (12h)</h3>
+            <p class="text-xs text-gray-400">Previsão horária gratuita via Open-Meteo</p>
+          </div>
+        </div>
+        <div class="h-56">
+          <canvas id="weatherChart"></canvas>
+        </div>
+      </div>
+
+      <!-- Log Tático em Tempo Real -->
+      <div class="lg:col-span-5 bg-[#111827]/95 border border-gray-800 rounded-2xl p-5 flex flex-col">
+        <div class="flex items-center justify-between pb-3 border-b border-gray-800">
+          <h3 class="text-sm font-extrabold text-white uppercase">📟 Diário Tático da Muralha</h3>
+          <button onclick="clearLogs()" class="text-[11px] font-mono text-gray-400 hover:text-white">Limpar</button>
+        </div>
+        <div id="eventLogList" class="mt-3 space-y-2 overflow-y-auto max-h-56 pr-1 font-mono text-xs">
+          <!-- Logs inseridos via JS -->
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Toast de Notificação -->
+  <div id="toastContainer" class="fixed bottom-4 right-4 z-50 space-y-2 max-w-sm"></div>
+
+  <!-- ======================================================================= -->
+  <!-- MOTOR JAVASCRIPT EM TEMPO REAL (100% GRATUITO SEM API KEY)              -->
+  <!-- ======================================================================= -->
+  <script>
+    // =========================================================================
+    // 1. COORDENADAS REAIS DE LIMEIRA E DAS 9 CIDADES SOLDADOS DA MURALHA
+    // =========================================================================
+    const LIMEIRA_CENTER = {
+      id: 'limeira',
+      name: 'Limeira',
+      sector: 'Centro Protegido',
+      lat: -22.5647,
+      lon: -47.4017
+    };
+
+    const SOLDIER_CITIES = [
+      { id: 'rio_claro', name: 'Rio Claro', sector: 'Noroeste', lat: -22.4114, lon: -47.5608 },
+      { id: 'cordeiropolis', name: 'Cordeirópolis', sector: 'Norte', lat: -22.4814, lon: -47.4569 },
+      { id: 'araras', name: 'Araras', sector: 'Nordeste', lat: -22.3572, lon: -47.3842 },
+      { id: 'engenheiro_coelho', name: 'Engenheiro Coelho', sector: 'Leste', lat: -22.4908, lon: -47.2106 },
+      { id: 'artur_nogueira', name: 'Artur Nogueira', sector: 'Sudeste', lat: -22.5736, lon: -47.1731 },
+      { id: 'americana', name: 'Americana', sector: 'Sul / Sudeste', lat: -22.7392, lon: -47.3314 },
+      { id: 'santa_barbara', name: "Santa Bárbara d'Oeste", sector: 'Sul', lat: -22.7539, lon: -47.4144 },
+      { id: 'piracicaba', name: 'Piracicaba', sector: 'Sudoeste', lat: -22.7253, lon: -47.6492 },
+      { id: 'iracemapolis', name: 'Iracemápolis', sector: 'Oeste', lat: -22.5806, lon: -47.5197 }
+    ];
+    const SYNC_INTERVAL_SECONDS = 60; // 1 minuto para análise de chuva mais rápida
+
+    const APP_STATE = {
+      map: null,
+      shieldMapLayers: [],
+      radarLayers: [],
+      radarFrames: [],
+      radarFrameIndex: 0,
+      radarPlaying: true,
+      radarTimer: null,
+      showCloudsLayer: true,
+      showRadarCellsLayer: true,
+      camera: { scale: 1, panX: 0, panY: 0, isDragging: false, startX: 0, startY: 0 },
+      limeiraData: null,
+      soldiersData: [],
+      selectedCityId: 'piracicaba',
+      activeThreat: null,
+      isSimulated: false,
+      soundEnabled: false,
+      syncIntervalSec: SYNC_INTERVAL_SECONDS,
+      secondsUntilSync: SYNC_INTERVAL_SECONDS,
+      chartInstance: null,
+      realSatelliteUrl: null,
+      realRadarUrl: null,
+      deferredInstallPrompt: null
+    };
+
+    function setupMobileAppSupport() {
+      // 1. Cria manifesto PWA dinâmico para instalar na tela inicial do celular
+      try {
+        const iconSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192"><rect width="192" height="192" rx="40" fill="#070b14"/><circle cx="96" cy="96" r="64" fill="none" stroke="#00D4FF" stroke-width="6"/><text x="96" y="116" text-anchor="middle" font-size="76">🛡️</text></svg>`;
+        const iconUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(iconSvg)}`;
+        const manifest = {
+          name: 'STORMGUARD // Muralha Tática de Limeira',
+          short_name: 'STORMGUARD',
+          description: 'Monitoramento em tempo real de nuvens, chuvas e tempestades em Limeira e 9 cidades vizinhas.',
+          start_url: '.',
+          display: 'standalone',
+          background_color: '#070b14',
+          theme_color: '#070b14',
+          icons: [
+            {
+              src: iconUrl,
+              sizes: '192x192',
+              type: 'image/svg+xml',
+              purpose: 'any maskable'
+            }
+          ]
+        };
+        const blob = new Blob([JSON.stringify(manifest)], { type: 'application/manifest+json' });
+        const manifestUrl = URL.createObjectURL(blob);
+        const link = document.createElement('link');
+        link.rel = 'manifest';
+        link.href = manifestUrl;
+        document.head.appendChild(link);
+      } catch (e) {}
+
+      // 2. Captura evento de instalação nativo do navegador (Android / Chrome / Edge)
+      window.addEventListener('beforeinstallprompt', (e) => {
+        e.preventDefault();
+        APP_STATE.deferredInstallPrompt = e;
+        setText('installAppLabel', 'Instalar App');
+        showToast('App STORMGUARD pronto para instalar no celular!', 'info');
+      });
+
+      window.addEventListener('appinstalled', () => {
+        APP_STATE.deferredInstallPrompt = null;
+        setText('installAppLabel', 'App Instalado');
+        showToast('STORMGUARD instalado na tela inicial!', 'info');
+        addLog('Aplicativo instalado no dispositivo pelo usuário.', 'info');
+      });
+
+      // 3. Registra Service Worker leve quando hospedado em HTTPS / localhost
+      if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+        const swCode = `
+          const CACHE_NAME = 'stormguard-limeira-v1';
+          self.addEventListener('install', (event) => {
+            self.skipWaiting();
+          });
+          self.addEventListener('activate', (event) => {
+            event.waitUntil(self.clients.claim());
+          });
+          self.addEventListener('fetch', (event) => {
+            if (event.request.method !== 'GET') return;
+            event.respondWith(
+              fetch(event.request).catch(() => caches.match(event.request))
+            );
+          });
+        `;
+        const swBlob = new Blob([swCode], { type: 'application/javascript' });
+        const swUrl = URL.createObjectURL(swBlob);
+        navigator.serviceWorker.register(swUrl).catch(() => {});
+      }
+    }
+
+    async function installMobileApp() {
+      const promptEvent = APP_STATE.deferredInstallPrompt;
+      if (promptEvent) {
+        promptEvent.prompt();
+        const choice = await promptEvent.userChoice;
+        APP_STATE.deferredInstallPrompt = null;
+        if (choice && choice.outcome === 'accepted') {
+          setText('installAppLabel', 'App Instalado');
+          showToast('Instalando STORMGUARD no celular...', 'info');
+        } else {
+          showToast('Instalação cancelada. Você pode instalar quando quiser.', 'info');
+        }
+        return;
+      }
+
+      const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
+      if (isIos) {
+        showToast('No iPhone/Safari: toque em Compartilhar (⬆️) e depois em "Adicionar à Tela de Início".', 'info');
+      } else {
+        showToast('No navegador do celular: abra o menu (⋮) e toque em "Instalar aplicativo" ou "Adicionar à tela inicial".', 'info');
+      }
+    }
+
+    function toRad(deg) {
+      return (deg * Math.PI) / 180;
+    }
+
+    function toDeg(rad) {
+      return (rad * 180) / Math.PI;
+    }
+
+    function calculateDistanceKm(lat1, lon1, lat2, lon2) {
+      const R = 6371;
+      const dLat = toRad(lat2 - lat1);
+      const dLon = toRad(lon2 - lon1);
+      const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+        Math.sin(dLon / 2) * Math.sin(dLon / 2);
+      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      return R * c;
+    }
+
+    function calculateBearingDeg(lat1, lon1, lat2, lon2) {
+      const dLon = toRad(lon2 - lon1);
+      const y = Math.sin(dLon) * Math.cos(toRad(lat2));
+      const x =
+        Math.cos(toRad(lat1)) * Math.sin(toRad(lat2)) -
+        Math.sin(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.cos(dLon);
+      return (toDeg(Math.atan2(y, x)) + 360) % 360;
+    }
+
+    function setText(id, value) {
+      const el = document.getElementById(id);
+      if (el) el.textContent = value;
+    }
+
+    function setHTML(id, html) {
+      const el = document.getElementById(id);
+      if (el) el.innerHTML = html;
+    }
+
+    function addLog(message, level = 'info') {
+      const logList = document.getElementById('eventLogList');
+      if (!logList) return;
+      const now = new Date().toLocaleTimeString('pt-BR', { hour12: false });
+      const colorMap = {
+        info: 'text-cyan-300 border-cyan-500/30 bg-cyan-500/5',
+        warn: 'text-amber-300 border-amber-500/30 bg-amber-500/5',
+        crit: 'text-red-300 border-red-500/40 bg-red-500/10'
+      };
+      const row = document.createElement('div');
+      row.className = `px-2.5 py-1.5 rounded-lg border ${colorMap[level] || colorMap.info}`;
+      row.innerHTML = `<span class="text-gray-400">[${now}]</span> <span>${message}</span>`;
+      logList.prepend(row);
+    }
+
+    function clearLogs() {
+      const logList = document.getElementById('eventLogList');
+      if (logList) logList.innerHTML = '';
+    }
+
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toastContainer');
+      if (!container) return;
+      const toast = document.createElement('div');
+      const styleClass = type === 'warn'
+        ? 'bg-amber-950/95 border-amber-500/60 text-amber-100'
+        : 'bg-slate-900/95 border-cyan-500/60 text-cyan-100';
+      toast.className = `px-4 py-2.5 rounded-xl border text-xs font-semibold shadow-2xl ${styleClass}`;
+      toast.textContent = message;
+      container.appendChild(toast);
+      setTimeout(() => {
+        toast.remove();
+      }, 3500);
+    }
+
+    function toggleAudioAlert() {
+      APP_STATE.soundEnabled = !APP_STATE.soundEnabled;
+      setText('soundIcon', APP_STATE.soundEnabled ? '🔊' : '🔔');
+      setText('soundLabel', APP_STATE.soundEnabled ? 'Som Ativo' : 'Alerta Sonoro');
+      showToast(APP_STATE.soundEnabled ? 'Alerta sonoro ativado.' : 'Alerta sonoro silenciado.');
+    }
+
+    function playSirenTone() {
+      if (!APP_STATE.soundEnabled) return;
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(520, ctx.currentTime);
+        osc.frequency.linearRampToValueAtTime(780, ctx.currentTime + 0.35);
+        gain.gain.setValueAtTime(0.08, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.45);
+      } catch (e) {}
+    }
+
+    function decodeWeatherCode(code, windSpeed = 0, precipitation = 0, cloudCover = 0) {
+      if (code >= 95) return { emoji: '⛈️', label: 'Tempestade com Trovoadas', isStorm: true };
+      if (code >= 80 && code <= 82) return { emoji: '🌧️', label: 'Pancadas Fortes de Chuva', isStorm: precipitation >= 2 };
+      if (code >= 61 && code <= 67) return { emoji: '🌧️', label: 'Chuva Contínua', isStorm: precipitation >= 3 };
+      if (code >= 51 && code <= 57) return { emoji: '🌦️', label: 'Garoa / Chuvisco', isStorm: false };
+      if (windSpeed >= 42) return { emoji: '💨', label: 'Ventania Forte', isStorm: true };
+      if (code === 3 || cloudCover >= 85) return { emoji: '☁️', label: 'Céu Encoberto (Nuvens Densas)', isStorm: false };
+      if (code === 2 || cloudCover >= 45) return { emoji: '⛅', label: 'Nuvens Médias / Cumulus', isStorm: false };
+      if (code === 1 || cloudCover >= 15) return { emoji: '🌤️', label: 'Nuvens Esparsas / Cirros', isStorm: false };
+      return { emoji: '☀️', label: 'Céu Limpo / Sem Nuvens', isStorm: false };
+    }
+
+    function computeCityRisk(metrics) {
+      let score = 0;
+      if (metrics.weatherCode >= 95) score += 55;
+      else if (metrics.weatherCode >= 80) score += 35;
+      else if (metrics.weatherCode >= 61) score += 25;
+
+      const effectiveRain = Math.max(metrics.precip15m, metrics.peak15m || 0, (metrics.nextHourRain || 0) * 0.45);
+      if (effectiveRain >= 5) score += 25;
+      else if (effectiveRain >= 0.8) score += 14;
+      else if (effectiveRain > 0) score += 8;
+
+      if (metrics.gusts >= 50) score += 25;
+      else if (metrics.gusts >= 32) score += 12;
+
+      if (metrics.cape >= 1200) score += 20;
+      else if (metrics.cape >= 500) score += 10;
+
+      return Math.min(100, Math.round(score));
+    }
+
+    function getCivilDefenseLevel(risk, metrics = {}) {
+      const peakRain = Math.max(metrics.precip15m || 0, metrics.peak15m || 0, metrics.nextHourRain || 0);
+      const gusts = metrics.gusts || 0;
+      const isSevere = risk >= 65 || metrics.weatherCode >= 95 || peakRain >= 6 || gusts >= 55;
+      const isAlert = !isSevere && (risk >= 40 || metrics.weatherCode >= 80 || peakRain >= 2 || gusts >= 38);
+      const isAttention = !isSevere && !isAlert && (risk >= 18 || peakRain > 0 || (metrics.cape || 0) >= 650 || (metrics.cloudCover || 0) >= 75);
+
+      if (isSevere) {
+        return {
+          code: 'MAXIMO',
+          label: 'DEFESA CIVIL: ALERTA MÁXIMO',
+          shortLabel: 'ALERTA MÁXIMO',
+          guidance: 'Risco hidrometeorológico/severo elevado. Acionar protocolos preventivos, evitar áreas de risco, encostas e alagamentos.',
+          badgeClass: 'bg-fuchsia-600/25 text-fuchsia-200 border-fuchsia-400/60',
+          textClass: 'text-fuchsia-300'
+        };
+      }
+      if (isAlert) {
+        return {
+          code: 'ALERTA',
+          label: 'DEFESA CIVIL: ALERTA',
+          shortLabel: 'ALERTA',
+          guidance: 'Condições favoráveis a chuva forte, raios ou rajadas. Manter equipes de prontidão e acompanhar deslocamento.',
+          badgeClass: 'bg-red-500/20 text-[#FF3B5C] border-[#FF3B5C]/60',
+          textClass: 'text-[#FF3B5C]'
+        };
+      }
+      if (isAttention) {
+        return {
+          code: 'ATENCAO',
+          label: 'DEFESA CIVIL: ATENÇÃO',
+          shortLabel: 'ATENÇÃO',
+          guidance: 'Instabilidade ou umidade em evolução na região. Monitoramento intensificado da muralha e rotas.',
+          badgeClass: 'bg-amber-500/20 text-amber-300 border-amber-400/50',
+          textClass: 'text-amber-300'
+        };
+      }
+      return {
+        code: 'OBSERVACAO',
+        label: 'DEFESA CIVIL: OBSERVAÇÃO',
+        shortLabel: 'OBSERVAÇÃO',
+        guidance: 'Cenário meteorológico estável sem ocorrência crítica imediata. Rotina de vigilância ativa.',
+        badgeClass: 'bg-[#00FF9C]/15 text-[#00FF9C] border-[#00FF9C]/40',
+        textClass: 'text-[#00FF9C]'
+      };
+    }
+
+    function evaluateMovingThreatToLimeira(city, metrics) {
+      const distKm = calculateDistanceKm(city.lat, city.lon, LIMEIRA_CENTER.lat, LIMEIRA_CENTER.lon);
+      const bearingToLimeira = calculateBearingDeg(city.lat, city.lon, LIMEIRA_CENTER.lat, LIMEIRA_CENTER.lon);
+      // Direção para onde o vento está indo (wind_direction_10m indica de onde o vento vem)
+      const windMoveDir = (metrics.windDir + 180) % 360;
+      const angleDiff = Math.abs(((windMoveDir - bearingToLimeira + 540) % 360) - 180);
+      const movingTowardLimeira = angleDiff <= 60;
+      const moveSpeedKmh = Math.max(20, Math.round(metrics.gusts * 0.8 || metrics.windSpeed * 1.15 || 26));
+      const etaMinutes = Math.max(2, Math.round((distKm / moveSpeedKmh) * 60));
+      const peakRain = Math.max(metrics.precip15m, metrics.peak15m || 0);
+      const isSevereThreat = metrics.risk >= 40 || metrics.weatherCode >= 80 || peakRain >= 1.0 || metrics.gusts >= 36;
+      const isFormingRain = !isSevereThreat && (
+        metrics.cape >= 650 ||
+        (metrics.nextHourRain || 0) >= 0.4 ||
+        (peakRain > 0 && peakRain < 1.0) ||
+        (metrics.cloudCover >= 70 && metrics.humidity >= 75) ||
+        (metrics.weatherCode >= 51 && metrics.weatherCode < 80)
+      );
+
+      return {
+        cityId: city.id,
+        cityName: city.name,
+        sector: city.sector,
+        distKm: distKm.toFixed(1),
+        bearingToLimeira,
+        windMoveDir,
+        angleDiff: Math.round(angleDiff),
+        movingTowardLimeira,
+        isSevereThreat,
+        isFormingRain,
+        moveSpeedKmh,
+        etaMinutes,
+        emoji: metrics.emoji,
+        condition: metrics.condition,
+        risk: metrics.risk
+      };
+    }
+
+    function projectGeoToSvg(lat, lon) {
+      // Centro geográfico calculado entre Limeira e as 9 cidades soldados, projetado no centro do SVG (400, 270)
+      const allPoints = [LIMEIRA_CENTER, ...SOLDIER_CITIES];
+      const avgLat = allPoints.reduce((acc, c) => acc + c.lat, 0) / allPoints.length;
+      const avgLon = allPoints.reduce((acc, c) => acc + c.lon, 0) / allPoints.length;
+
+      const latSpan = 0.64; // cobre bem todas as 9 cidades + Limeira no centro
+      const lonSpan = 0.84;
+
+      const x = 400 + ((lon - avgLon) / lonSpan) * 760;
+      const y = 270 - ((lat - avgLat) / latSpan) * 500;
+      return { x, y };
+    }
+
+    function applyCameraTransform() {
+      const stage = document.getElementById('mapCameraStage');
+      if (stage) {
+        stage.style.transform = `translate(${APP_STATE.camera.panX.toFixed(1)}px, ${APP_STATE.camera.panY.toFixed(1)}px) scale(${APP_STATE.camera.scale})`;
+      }
+      const centerCity = APP_STATE.selectedCityId === 'limeira'
+        ? 'Limeira'
+        : (APP_STATE.soldiersData.find(s => s.id === APP_STATE.selectedCityId)?.name || 'Limeira');
+      setText('mapCameraReadout', `Zoom: ${APP_STATE.camera.scale.toFixed(1)}x • Foco: ${centerCity}`);
+    }
+
+    function zoomMapBy(factor) {
+      const nextScale = Math.max(0.5, Math.min(2.6, APP_STATE.camera.scale * factor));
+      APP_STATE.camera.scale = nextScale;
+      applyCameraTransform();
+    }
+
+    function focusLimeiraShield() {
+      APP_STATE.camera.scale = 1;
+      APP_STATE.camera.panX = 0;
+      APP_STATE.camera.panY = 0;
+      applyCameraTransform();
+      drawVectorShield();
+    }
+
+    function toggleMapLayer(layerName) {
+      if (layerName === 'clouds') {
+        APP_STATE.showCloudsLayer = !APP_STATE.showCloudsLayer;
+        const btn = document.getElementById('toggleCloudsBtn');
+        if (btn) {
+          btn.classList.toggle('opacity-50', !APP_STATE.showCloudsLayer);
+        }
+      } else if (layerName === 'radar') {
+        APP_STATE.showRadarCellsLayer = !APP_STATE.showRadarCellsLayer;
+        const btn = document.getElementById('toggleRadarLayerBtn');
+        if (btn) {
+          btn.classList.toggle('opacity-50', !APP_STATE.showRadarCellsLayer);
+        }
+      }
+      drawVectorShield();
+    }
+
+    function initInteractiveCameraEvents() {
+      const box = document.getElementById('interactiveMapBox');
+      if (!box) return;
+
+      box.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? 1.14 : 0.88;
+        zoomMapBy(factor);
+      }, { passive: false });
+
+      box.addEventListener('mousedown', (e) => {
+        if (e.target.closest('[data-city-pin]')) return;
+        APP_STATE.camera.isDragging = true;
+        APP_STATE.camera.startX = e.clientX - APP_STATE.camera.panX;
+        APP_STATE.camera.startY = e.clientY - APP_STATE.camera.panY;
+        box.classList.add('cursor-grabbing');
+      });
+
+      window.addEventListener('mousemove', (e) => {
+        if (!APP_STATE.camera.isDragging) return;
+        APP_STATE.camera.panX = e.clientX - APP_STATE.camera.startX;
+        APP_STATE.camera.panY = e.clientY - APP_STATE.camera.startY;
+        applyCameraTransform();
+      });
+
+      window.addEventListener('mouseup', () => {
+        APP_STATE.camera.isDragging = false;
+        box.classList.remove('cursor-grabbing');
+      });
+
+      box.addEventListener('touchstart', (e) => {
+        if (e.touches.length !== 1 || e.target.closest('[data-city-pin]')) return;
+        const t = e.touches[0];
+        APP_STATE.camera.isDragging = true;
+        APP_STATE.camera.startX = t.clientX - APP_STATE.camera.panX;
+        APP_STATE.camera.startY = t.clientY - APP_STATE.camera.panY;
+      }, { passive: true });
+
+      box.addEventListener('touchmove', (e) => {
+        if (!APP_STATE.camera.isDragging || e.touches.length !== 1) return;
+        const t = e.touches[0];
+        APP_STATE.camera.panX = t.clientX - APP_STATE.camera.startX;
+        APP_STATE.camera.panY = t.clientY - APP_STATE.camera.startY;
+        applyCameraTransform();
+      }, { passive: true });
+
+      box.addEventListener('touchend', () => {
+        APP_STATE.camera.isDragging = false;
+      });
+
+      applyCameraTransform();
+    }
+
+    function focusLimeiraShield() {
+      APP_STATE.camera.scale = 1;
+      APP_STATE.camera.panX = 0;
+      APP_STATE.camera.panY = 0;
+      applyCameraTransform();
+      drawVectorShield();
+    }
+
+    function toggleMapLayer(layerName) {
+      if (layerName === 'clouds') {
+        APP_STATE.showCloudsLayer = !APP_STATE.showCloudsLayer;
+        const btn = document.getElementById('toggleCloudsBtn');
+        if (btn) {
+          btn.classList.toggle('opacity-50', !APP_STATE.showCloudsLayer);
+        }
+      } else if (layerName === 'radar') {
+        APP_STATE.showRadarCellsLayer = !APP_STATE.showRadarCellsLayer;
+        const btn = document.getElementById('toggleRadarLayerBtn');
+        if (btn) {
+          btn.classList.toggle('opacity-50', !APP_STATE.showRadarCellsLayer);
+        }
+      }
+      drawVectorShield();
+    }
+
+    function initInteractiveCameraEvents() {
+      const box = document.getElementById('interactiveMapBox');
+      if (!box) return;
+
+      box.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? 1.12 : 0.89;
+        zoomMapBy(factor);
+      }, { passive: false });
+
+      box.addEventListener('mousedown', (e) => {
+        if (e.target.closest('[data-city-pin]')) return;
+        APP_STATE.camera.isDragging = true;
+        APP_STATE.camera.startX = e.clientX - APP_STATE.camera.panX;
+        APP_STATE.camera.startY = e.clientY - APP_STATE.camera.panY;
+        box.classList.add('cursor-grabbing');
+      });
+
+      window.addEventListener('mousemove', (e) => {
+        if (!APP_STATE.camera.isDragging) return;
+        APP_STATE.camera.panX = e.clientX - APP_STATE.camera.startX;
+        APP_STATE.camera.panY = e.clientY - APP_STATE.camera.startY;
+        applyCameraTransform();
+      });
+
+      window.addEventListener('mouseup', () => {
+        APP_STATE.camera.isDragging = false;
+        box.classList.remove('cursor-grabbing');
+      });
+
+      box.addEventListener('touchstart', (e) => {
+        if (e.touches.length !== 1 || e.target.closest('[data-city-pin]')) return;
+        const t = e.touches[0];
+        APP_STATE.camera.isDragging = true;
+        APP_STATE.camera.startX = t.clientX - APP_STATE.camera.panX;
+        APP_STATE.camera.startY = t.clientY - APP_STATE.camera.panY;
+      }, { passive: true });
+
+      box.addEventListener('touchmove', (e) => {
+        if (!APP_STATE.camera.isDragging || e.touches.length !== 1) return;
+        const t = e.touches[0];
+        APP_STATE.camera.panX = t.clientX - APP_STATE.camera.startX;
+        APP_STATE.camera.panY = t.clientY - APP_STATE.camera.startY;
+        applyCameraTransform();
+      }, { passive: true });
+
+      box.addEventListener('touchend', () => {
+        APP_STATE.camera.isDragging = false;
+      });
+
+      applyCameraTransform();
+    }
+
+    function showCityHoverTooltip(cityObj) {
+      const tip = document.getElementById('mapHoverTooltip');
+      if (!tip || !cityObj) return;
+      tip.classList.remove('hidden');
+      setText('hoverTooltipTitle', `${cityObj.emoji} ${cityObj.name}`);
+      setText('hoverTooltipSub', `${cityObj.condition} • Risco ${cityObj.risk}%`);
+      setHTML('hoverTooltipStats', `
+        <div>🌡️ Temp: <strong>${cityObj.temp}°C</strong> • ☁️ Nuvens: <strong>${cityObj.cloudCover}%</strong></div>
+        <div>💧 Chuva 15m: <strong>${cityObj.precip15m.toFixed(1)} mm</strong> • 💨 Vento: <strong>${cityObj.windSpeed} km/h</strong></div>
+      `);
+    }
+
+    function hideCityHoverTooltip() {
+      const tip = document.getElementById('mapHoverTooltip');
+      if (tip) tip.classList.add('hidden');
+    }
+
+    function drawVectorShield() {
+      const svg = document.getElementById('tacticalSvgOverlay');
+      const pinsLayer = document.getElementById('tacticalPinsLayer');
+      if (!svg || !pinsLayer) return;
+
+      const centerPt = projectGeoToSvg(LIMEIRA_CENTER.lat, LIMEIRA_CENTER.lon);
+      const soldierPoints = APP_STATE.soldiersData.map((s) => ({
+        ...s,
+        pt: projectGeoToSvg(s.lat, s.lon)
+      }));
+
+      const polyPoints = soldierPoints.map((p) => `${p.pt.x.toFixed(1)},${p.pt.y.toFixed(1)}`).join(' ');
+      const hasAnyThreat = Boolean(APP_STATE.activeThreat);
+      const wallColor = hasAnyThreat ? '#FF3B5C' : '#00D4FF';
+
+      // Rodovias regionais esquemáticas reais (Anhanguera, Washington Luís, Bandeirantes, Luiz de Queiroz)
+      const highwaysSvg = `
+        <g stroke="rgba(148, 163, 184, 0.22)" stroke-width="2" fill="none" stroke-dasharray="6,4">
+          <path d="M 110 515 Q 360 360 760 155" />
+          <path d="M 75 85 Q 340 190 690 485" />
+          <path d="M 45 355 Q 380 315 775 265" />
+        </g>
+        <text x="595" y="152" fill="rgba(148,163,184,0.45)" font-size="10" font-family="JetBrains Mono, monospace">SP-330 / SP-348</text>
+        <text x="125" y="102" fill="rgba(148,163,184,0.45)" font-size="10" font-family="JetBrains Mono, monospace">SP-310</text>
+      `;
+
+      // Formações de nuvens reais baseadas em cloudCover (0% a 100%) + células de chuva
+      let realCloudsSvg = '';
+      let rainCellsSvg = '';
+      let defenseLinesSvg = '';
+
+      const allNodes = [
+        ...(APP_STATE.limeiraData ? [{ ...APP_STATE.limeiraData, pt: centerPt }] : []),
+        ...soldierPoints
+      ];
+
+      allNodes.forEach((node, idx) => {
+        const clouds = Number(node.cloudCover ?? 30);
+        const isDarkCloud = node.risk >= 45 || node.precip15m > 0.2 || clouds >= 75;
+        const fillMain = isDarkCloud
+          ? 'rgba(71, 85, 105, 0.78)'
+          : clouds >= 40
+            ? 'rgba(203, 213, 225, 0.56)'
+            : 'rgba(226, 232, 240, 0.36)';
+        const fillSecondary = isDarkCloud
+          ? 'rgba(51, 65, 85, 0.84)'
+          : 'rgba(241, 245, 249, 0.45)';
+
+        // Nuvens livres acompanhando a cobertura real sem trava de borda
+        const puffScale = 0.58 + (clouds / 100) * 0.65;
+        const offsetX = ((idx % 3) - 1) * 12;
+        const cx = node.pt.x + offsetX;
+        const cy = node.pt.y - 16;
+
+        realCloudsSvg += `
+          <g class="cloud-formation-anim" transform="translate(${cx.toFixed(1)}, ${cy.toFixed(1)}) scale(${puffScale.toFixed(2)})">
+            <ellipse cx="0" cy="4" rx="34" ry="13" fill="${fillMain}" stroke="rgba(255,255,255,0.22)" stroke-width="1" />
+            <circle cx="-15" cy="0" r="14" fill="${fillSecondary}" />
+            <circle cx="2" cy="-5" r="17" fill="${fillSecondary}" />
+            <circle cx="18" cy="1" r="13" fill="${fillMain}" />
+            ${node.weatherCode >= 95 ? `<path d="M -2 12 L 5 21 L -1 21 L 4 31" stroke="#FACC15" stroke-width="2.2" fill="none" stroke-linecap="round" />` : ''}
+          </g>
+        `;
+
+        if (node.precip15m > 0 || node.risk >= 35) {
+          const radius = Math.min(72, 22 + node.precip15m * 9 + node.risk * 0.35);
+          const cellColor = node.risk >= 60 ? 'rgba(255, 59, 92, 0.24)' : 'rgba(0, 212, 255, 0.20)';
+          const strokeCell = node.risk >= 60 ? '#FF3B5C' : '#00D4FF';
+          rainCellsSvg += `
+            <circle cx="${node.pt.x.toFixed(1)}" cy="${node.pt.y.toFixed(1)}" r="${radius.toFixed(1)}" fill="${cellColor}" stroke="${strokeCell}" stroke-width="1.5" stroke-dasharray="5,4" />
+          `;
+        }
+      });
+
+      soldierPoints.forEach((s) => {
+        const isThreatRoute = APP_STATE.activeThreat && APP_STATE.activeThreat.cityId === s.id;
+        const lineColor = isThreatRoute ? '#FF3B5C' : 'rgba(0, 212, 255, 0.28)';
+        const lineWidth = isThreatRoute ? '3.5' : '1.4';
+        defenseLinesSvg += `
+          <line x1="${s.pt.x.toFixed(1)}" y1="${s.pt.y.toFixed(1)}" x2="${centerPt.x.toFixed(1)}" y2="${centerPt.y.toFixed(1)}" stroke="${lineColor}" stroke-width="${lineWidth}" stroke-dasharray="${isThreatRoute ? 'none' : '4,5'}" />
+        `;
+      });
+
+      svg.innerHTML = `
+        <defs>
+          <radialGradient id="radarSweepGrad" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stop-color="rgba(0, 212, 255, 0.02)" />
+            <stop offset="75%" stop-color="rgba(0, 212, 255, 0.08)" />
+            <stop offset="100%" stop-color="rgba(0, 212, 255, 0.16)" />
+          </radialGradient>
+        </defs>
+        ${highwaysSvg}
+        <circle cx="${centerPt.x}" cy="${centerPt.y}" r="110" fill="none" stroke="rgba(0,212,255,0.14)" stroke-dasharray="4,4" />
+        <circle cx="${centerPt.x}" cy="${centerPt.y}" r="210" fill="url(#radarSweepGrad)" stroke="rgba(0,212,255,0.18)" />
+        ${APP_STATE.showCloudsLayer && APP_STATE.realSatelliteUrl ? `
+          <image
+            href="${APP_STATE.realSatelliteUrl}"
+            x="0" y="0" width="800" height="540"
+            preserveAspectRatio="xMidYMid slice"
+            opacity="0.62"
+            style="mix-blend-mode: screen; filter: contrast(1.25) brightness(1.08);"
+          />
+        ` : ''}
+        ${APP_STATE.showRadarCellsLayer && APP_STATE.realRadarUrl ? `
+          <image
+            href="${APP_STATE.realRadarUrl}"
+            x="0" y="0" width="800" height="540"
+            preserveAspectRatio="xMidYMid slice"
+            opacity="0.55"
+            style="mix-blend-mode: lighten;"
+          />
+        ` : ''}
+        <text x="16" y="24" fill="rgba(148,163,184,0.65)" font-size="11" font-family="JetBrains Mono, monospace">MAPA ABERTO • LAT -22.56° / LON -47.40° • REGIÃO CENTRAL / INTERIOR DE SP</text>
+        ${APP_STATE.showCloudsLayer ? realCloudsSvg : ''}
+        ${APP_STATE.showRadarCellsLayer ? rainCellsSvg : ''}
+        ${defenseLinesSvg}
+      `;
+
+      // Renderiza pins clicáveis de Limeira (centro) e das 9 cidades soldados
+      let pinsHtml = '';
+
+      if (APP_STATE.limeiraData) {
+        const leftPct = (centerPt.x / 800) * 100;
+        const topPct = (centerPt.y / 540) * 100;
+        const isSelected = APP_STATE.selectedCityId === 'limeira';
+        pinsHtml += `
+          <button
+            data-city-pin="limeira"
+            onclick="selectCityById('limeira')"
+            onmouseenter="showCityHoverTooltip(APP_STATE.limeiraData)"
+            onmouseleave="hideCityHoverTooltip()"
+            style="left:${leftPct.toFixed(2)}%; top:${topPct.toFixed(2)}%;"
+            class="-translate-x-1/2 -translate-y-1/2 absolute z-30 px-3.5 py-2 rounded-2xl bg-cyan-950 border-2 ${isSelected ? 'border-[#00FF9C] ring-4 ring-[#00FF9C]/35 scale-105' : 'border-[#00D4FF] ring-4 ring-cyan-400/25'} text-white shadow-2xl shadow-cyan-500/30 cursor-pointer transition hover:scale-110"
+          >
+            <div class="flex items-center gap-1.5 text-xs font-extrabold tracking-wide">
+              <span class="text-base">${APP_STATE.limeiraData.emoji}</span>
+              <span>📍 LIMEIRA</span>
+            </div>
+            <div class="text-[10px] font-mono font-bold text-cyan-200">${APP_STATE.limeiraData.temp}°C • ☁️${APP_STATE.limeiraData.cloudCover}% • CENTRO</div>
+          </button>
+        `;
+      }
+
+      soldierPoints.forEach((s) => {
+        const leftPct = (s.pt.x / 800) * 100;
+        const topPct = (s.pt.y / 540) * 100;
+        const isSelected = APP_STATE.selectedCityId === s.id;
+        const isThreat = APP_STATE.activeThreat && APP_STATE.activeThreat.cityId === s.id;
+        const cdLevel = s.civilDefense || getCivilDefenseLevel(s.risk, s);
+        const borderClass = isThreat
+          ? 'border-[#FF3B5C] bg-red-950 ring-4 ring-red-500/35 pulse-threat'
+          : isSelected
+            ? 'border-[#00FF9C] bg-slate-900 ring-4 ring-[#00FF9C]/35 scale-105'
+            : 'border-cyan-400/80 bg-[#0c1526] ring-2 ring-cyan-400/20 hover:border-[#00FF9C]';
+
+        pinsHtml += `
+          <button
+            data-city-pin="${s.id}"
+            onclick="selectCityById('${s.id}')"
+            onmouseenter="showCityHoverTooltip(APP_STATE.soldiersData.find(x => x.id === '${s.id}'))"
+            onmouseleave="hideCityHoverTooltip()"
+            style="left:${leftPct.toFixed(2)}%; top:${topPct.toFixed(2)}%;"
+            class="-translate-x-1/2 -translate-y-1/2 absolute z-20 px-3 py-1.5 rounded-xl border-2 ${borderClass} text-white shadow-xl shadow-black/60 cursor-pointer transition hover:scale-110"
+          >
+            <div class="flex items-center gap-1.5 text-xs font-extrabold whitespace-nowrap">
+              <span class="text-sm">${s.emoji}</span>
+              <span>${s.name}</span>
+              <span class="px-1.5 py-0.2 rounded bg-black/50 font-mono text-[10px] ${s.risk >= 45 ? 'text-red-300' : 'text-emerald-300'}">${s.risk}%</span>
+            </div>
+            <div class="flex items-center justify-between gap-2 text-[10px] font-mono text-gray-200 mt-0.5">
+              <span>${s.temp}°C • ☁️${s.cloudCover}%</span>
+              <span class="text-[9px] font-bold uppercase text-cyan-300">${cdLevel.shortLabel}</span>
+            </div>
+          </button>
+        `;
+      });
+
+      pinsLayer.innerHTML = pinsHtml;
+    }
+
+    function renderSoldiersGrid() {
+      const grid = document.getElementById('soldiersGrid');
+      if (!grid) return;
+
+      grid.innerHTML = APP_STATE.soldiersData.map((s) => {
+        const isSelected = APP_STATE.selectedCityId === s.id;
+        const isThreat = APP_STATE.activeThreat && APP_STATE.activeThreat.cityId === s.id;
+        const cardBorder = isThreat
+          ? 'border-[#FF3B5C] bg-red-950/35'
+          : isSelected
+            ? 'border-[#00FF9C] bg-slate-800/90'
+            : 'border-gray-800 bg-gray-900/80 hover:border-cyan-500/50';
+
+        const cdLevel = s.civilDefense || getCivilDefenseLevel(s.risk, s);
+
+        return `
+          <button
+            onclick="selectCityById('${s.id}')"
+            class="text-left p-3.5 rounded-xl border ${cardBorder} transition cursor-pointer flex flex-col justify-between gap-2"
+          >
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <div class="text-[10px] font-mono uppercase text-gray-400">${s.sector} • ${s.distKm} km</div>
+                <div class="text-sm font-extrabold text-white mt-0.5">${s.name}</div>
+              </div>
+              <span class="text-2xl select-none">${s.emoji}</span>
+            </div>
+
+            <div class="text-xs text-gray-300 truncate">${s.condition}</div>
+            <div class="text-[10px] font-mono font-bold px-2 py-0.5 rounded border inline-block w-fit ${cdLevel.badgeClass}">
+              ${cdLevel.shortLabel} • ${s.risk}%
+            </div>
+
+            <div class="pt-2 border-t border-gray-800/80 flex items-center justify-between font-mono text-xs">
+              <span class="font-bold text-white">${s.temp}°C</span>
+              <span class="text-sky-300">☁️${s.cloudCover}%</span>
+              <span class="font-bold ${cdLevel.textClass}">Risco ${s.risk}%</span>
+            </div>
+          </button>
+        `;
+      }).join('');
+    }
+
+    function renderSelectedCityPanel() {
+      const cityObj = APP_STATE.selectedCityId === 'limeira'
+        ? APP_STATE.limeiraData
+        : APP_STATE.soldiersData.find((c) => c.id === APP_STATE.selectedCityId) || APP_STATE.limeiraData;
+
+      if (!cityObj) return;
+
+      const isCenter = cityObj.id === 'limeira';
+      const cdLevel = cityObj.civilDefense || getCivilDefenseLevel(cityObj.risk, cityObj);
+      setText('selectedCityRoleBadge', isCenter ? `CENTRO PROTEGIDO • ${cdLevel.shortLabel}` : `SOLDADO • ${cdLevel.shortLabel}`);
+      setText('selectedCityName', cityObj.name);
+      setText(
+        'selectedCityRelation',
+        isCenter
+          ? `Alvo Central • ${cdLevel.label}`
+          : `Setor ${cityObj.sector} • ${cityObj.distKm} km de Limeira • ${cdLevel.shortLabel}`
+      );
+      setText('selectedCityEmoji', cityObj.emoji);
+      setText('selectedCityCondition', cityObj.condition);
+      setText('selectedCityTemp', `${cityObj.temp}°C`);
+      setText('selectedCityRiskBadge', `${cdLevel.shortLabel} (${cityObj.risk}%)`);
+      setText('selectedCityRain', `${cityObj.precip15m.toFixed(1)} mm`);
+      setText('selectedCityWind', `${cityObj.windSpeed} / ${cityObj.gusts} km/h`);
+      setText('selectedCityWindDir', `${Math.round(cityObj.windDir)}°`);
+      setText('selectedCityCape', `${Math.round(cityObj.cape)} J/kg`);
+      setText('selectedCityClouds', `${cityObj.cloudCover}%`);
+
+      const trajBox = document.getElementById('selectedCityTrajectoryBox');
+      const trajText = document.getElementById('selectedCityTrajectoryText');
+      const routeBadge = document.getElementById('selectedCityRouteBadge');
+      const formationDetail = document.getElementById('selectedCityFormationDetail');
+
+      if (formationDetail) {
+        formationDetail.textContent = `[${cdLevel.label}] ${cdLevel.guidance}`;
+      }
+
+      if (trajBox && trajText) {
+        if (isCenter) {
+          trajBox.className = 'mt-4 p-3.5 rounded-xl bg-cyan-950/30 border border-cyan-500/30 space-y-1.5';
+          if (routeBadge) {
+            routeBadge.className = `px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${cdLevel.badgeClass}`;
+            routeBadge.textContent = cdLevel.shortLabel;
+          }
+          trajText.textContent = 'Limeira é o centro monitorado. Clique em uma cidade vizinha para ver se há chuva se formando e indo para Limeira.';
+        } else if (cityObj.threatInfo && cityObj.threatInfo.isSevereThreat && cityObj.threatInfo.movingTowardLimeira) {
+          trajBox.className = 'mt-4 p-3.5 rounded-xl bg-red-950/50 border border-[#FF3B5C]/60 space-y-1.5';
+          if (routeBadge) {
+            routeBadge.className = `px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${cdLevel.badgeClass}`;
+            routeBadge.textContent = `${cdLevel.shortLabel} • VEM P/ LIMEIRA`;
+          }
+          trajText.textContent = `🚨 Chuva/tempestade ativa em ${cityObj.name} VEM PARA LIMEIRA (~${cityObj.threatInfo.moveSpeedKmh} km/h). Chegada estimada em ~${cityObj.threatInfo.etaMinutes} min.`;
+        } else if (cityObj.threatInfo && cityObj.threatInfo.isFormingRain && cityObj.threatInfo.movingTowardLimeira) {
+          trajBox.className = 'mt-4 p-3.5 rounded-xl bg-amber-950/45 border border-amber-400/60 space-y-1.5';
+          if (routeBadge) {
+            routeBadge.className = `px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${cdLevel.badgeClass}`;
+            routeBadge.textContent = `${cdLevel.shortLabel} • FORMANDO`;
+          }
+          trajText.textContent = `⛈️ Chuva em formação em ${cityObj.name} e o vento EMPURRA PARA LIMEIRA (~${cityObj.threatInfo.moveSpeedKmh} km/h). Possível chegada em ~${cityObj.threatInfo.etaMinutes} min.`;
+        } else if (cityObj.threatInfo && cityObj.threatInfo.isFormingRain) {
+          trajBox.className = 'mt-4 p-3.5 rounded-xl bg-sky-950/35 border border-sky-400/40 space-y-1.5';
+          if (routeBadge) {
+            routeBadge.className = `px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${cdLevel.badgeClass}`;
+            routeBadge.textContent = `${cdLevel.shortLabel} • SEM ROTA DIRETA`;
+          }
+          trajText.textContent = `☁️ Há chuva/instabilidade se formando em ${cityObj.name}, mas no momento o vento NÃO empurra diretamente para Limeira (desvio de ${cityObj.threatInfo.angleDiff}°).`;
+        } else if (cityObj.threatInfo && cityObj.threatInfo.movingTowardLimeira) {
+          trajBox.className = 'mt-4 p-3.5 rounded-xl bg-amber-950/25 border border-amber-500/35 space-y-1.5';
+          if (routeBadge) {
+            routeBadge.className = `px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${cdLevel.badgeClass}`;
+            routeBadge.textContent = `${cdLevel.shortLabel} • VENTO P/ LIMEIRA`;
+          }
+          trajText.textContent = `🧭 O vento sopra de ${cityObj.name} em direção a Limeira (${cityObj.threatInfo.moveSpeedKmh} km/h • ~${cityObj.threatInfo.etaMinutes} min), porém sem chuva forte ou formação relevante no momento.`;
+        } else {
+          trajBox.className = 'mt-4 p-3.5 rounded-xl bg-gray-900 border border-gray-800 space-y-1.5';
+          if (routeBadge) {
+            routeBadge.className = `px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${cdLevel.badgeClass}`;
+            routeBadge.textContent = cdLevel.shortLabel;
+          }
+          trajText.textContent = `✅ Sem chuva severa ou em formação vindo de ${cityObj.name} para Limeira neste instante.`;
+        }
+      }
+    }
+
+    function selectCityById(cityId) {
+      APP_STATE.selectedCityId = cityId;
+      renderSelectedCityPanel();
+      renderSoldiersGrid();
+      drawVectorShield();
+    }
+
+    function updateCriticalAlertBanner() {
+      const banner = document.getElementById('criticalAlertBanner');
+      const badgeEl = document.getElementById('shieldOverallBadge');
+      const headerWaBtn = document.getElementById('headerWhatsAppAlertBtn');
+      const threat = APP_STATE.activeThreat;
+      const limeiraLevel = APP_STATE.limeiraData?.civilDefense || getCivilDefenseLevel(APP_STATE.limeiraData?.risk || 0, APP_STATE.limeiraData || {});
+      const maxSoldierLevel = APP_STATE.soldiersData.reduce((acc, s) => {
+        const order = { OBSERVACAO: 0, ATENCAO: 1, ALERTA: 2, MAXIMO: 3 };
+        const lvl = s.civilDefense || getCivilDefenseLevel(s.risk, s);
+        return order[lvl.code] > order[acc.code] ? lvl : acc;
+      }, limeiraLevel);
+
+      if (!banner) return;
+
+      if (threat) {
+        const threatCity = APP_STATE.soldiersData.find((s) => s.id === threat.cityId);
+        const threatLevel = threatCity?.civilDefense || getCivilDefenseLevel(threat.risk, { weatherCode: 95, gusts: threat.moveSpeedKmh });
+        banner.classList.remove('hidden');
+        if (headerWaBtn) {
+          headerWaBtn.classList.remove('hidden');
+          headerWaBtn.classList.add('flex');
+        }
+        setText('alertOriginBadge', `${threatLevel.label} • Origem: ${threat.cityName} (${threat.sector})`);
+        setText('criticalAlertTitle', `${threatLevel.label}: ${threat.cityName} em rota para Limeira!`);
+        setText(
+          'criticalAlertDesc',
+          `${threatLevel.guidance} • Condição: ${threat.condition} • Risco ${threat.risk}%.`
+        );
+        setText('criticalEtaValue', `~${threat.etaMinutes} min`);
+        setText('criticalSpeedInfo', `Vel: ${threat.moveSpeedKmh} km/h • Dist: ${threat.distKm} km`);
+
+        if (badgeEl) {
+          badgeEl.className = `px-3 py-1 rounded-full text-xs font-mono font-bold border animate-pulse self-start sm:self-auto ${threatLevel.badgeClass}`;
+          badgeEl.textContent = `🚨 ${threatLevel.label} (${threat.cityName.toUpperCase()} • ~${threat.etaMinutes} MIN)`;
+        }
+        playSirenTone();
+      } else {
+        banner.classList.add('hidden');
+        if (headerWaBtn) {
+          headerWaBtn.classList.add('hidden');
+          headerWaBtn.classList.remove('flex');
+        }
+        if (badgeEl) {
+          badgeEl.className = `px-3 py-1 rounded-full text-xs font-mono font-bold border self-start sm:self-auto ${maxSoldierLevel.badgeClass}`;
+          badgeEl.textContent = `🛡️ ${maxSoldierLevel.label}`;
+        }
+      }
+    }
+
+    function updateWeatherChart(hourly) {
+      const canvas = document.getElementById('weatherChart');
+      if (!canvas || !hourly || !hourly.time) return;
+
+      const labels = hourly.time.slice(0, 12).map((t) => {
+        const d = new Date(t);
+        return d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+      });
+      const rainSeries = (hourly.precipitation || []).slice(0, 12);
+      const gustsSeries = (hourly.wind_gusts_10m || []).slice(0, 12);
+
+      if (APP_STATE.chartInstance) {
+        APP_STATE.chartInstance.destroy();
+      }
+
+      APP_STATE.chartInstance = new Chart(canvas.getContext('2d'), {
+        type: 'line',
+        data: {
+          labels,
+          datasets: [
+            {
+              label: 'Chuva (mm)',
+              data: rainSeries,
+              borderColor: '#00D4FF',
+              backgroundColor: 'rgba(0, 212, 255, 0.18)',
+              fill: true,
+              tension: 0.35,
+              yAxisID: 'y'
+            },
+            {
+              label: 'Rajadas (km/h)',
+              data: gustsSeries,
+              borderColor: '#F59E0B',
+              backgroundColor: 'transparent',
+              borderDash: [4, 4],
+              tension: 0.35,
+              yAxisID: 'y1'
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { labels: { color: '#cbd5e1', font: { size: 11 } } }
+          },
+          scales: {
+            x: { ticks: { color: '#94a3b8', font: { size: 10 } }, grid: { color: 'rgba(148,163,184,0.1)' } },
+            y: {
+              type: 'linear',
+              position: 'left',
+              ticks: { color: '#00D4FF', font: { size: 10 } },
+              grid: { color: 'rgba(148,163,184,0.1)' }
+            },
+            y1: {
+              type: 'linear',
+              position: 'right',
+              ticks: { color: '#F59E0B', font: { size: 10 } },
+              grid: { drawOnChartArea: false }
+            }
+          }
+        }
+      });
+    }
+
+    function buildCityRecord(cityMeta, rawEntry, isCenter = false) {
+      const current = rawEntry?.current || {};
+      const m15 = rawEntry?.minutely_15 || {};
+      const hourly = rawEntry?.hourly || {};
+      const m15Series = Array.isArray(m15.precipitation) ? m15.precipitation.map((v) => Number(v || 0)) : [Number(current.precipitation || 0)];
+      const last15Idx = Math.max(0, m15Series.length - 1);
+      // Analisa leitura mais recente e janela recente de 15 min para reação mais rápida à chuva
+      const recentWindow = m15Series.slice(Math.max(0, m15Series.length - 4));
+      const peak15m = recentWindow.length ? Math.max(...recentWindow) : 0;
+      const nextHourRain = Number(hourly.precipitation?.[0] ?? 0);
+
+      let precip15m = Math.max(Number(m15Series[last15Idx] ?? 0), Number(current.precipitation ?? 0));
+      let cape = Number(m15.cape?.[last15Idx] ?? 250);
+      let gusts = Number(m15.wind_gusts_10m?.[last15Idx] ?? current.wind_gusts_10m ?? current.wind_speed_10m ?? 14);
+      let windSpeed = Number(current.wind_speed_10m ?? 12);
+      let windDir = Number(current.wind_direction_10m ?? 180);
+      let weatherCode = Number(m15.weather_code?.[last15Idx] ?? current.weather_code ?? 1);
+      let cloudCover = Number(current.cloud_cover ?? 35);
+      const temp = Math.round(Number(current.temperature_2m ?? 27));
+      const pressure = Math.round(Number(current.surface_pressure ?? 1012));
+      const humidity = Math.round(Number(current.relative_humidity_2m ?? 65));
+
+      if (APP_STATE.isSimulated && cityMeta.id === 'piracicaba') {
+        precip15m = 8.4;
+        cape = 1850;
+        gusts = 58;
+        windSpeed = 42;
+        // Vento soprando de Sudoeste (Piracicaba) para Nordeste (Limeira) -> ~240°
+        windDir = 240;
+        weatherCode = 95;
+        cloudCover = 96;
+      }
+
+      const decoded = decodeWeatherCode(weatherCode, gusts, Math.max(precip15m, peak15m), cloudCover);
+      const risk = computeCityRisk({ weatherCode, precip15m, peak15m, nextHourRain, gusts, cape });
+      const civilDefense = getCivilDefenseLevel(risk, { weatherCode, precip15m, peak15m, nextHourRain, gusts, cape, cloudCover });
+      const distKm = isCenter
+        ? '0.0'
+        : calculateDistanceKm(cityMeta.lat, cityMeta.lon, LIMEIRA_CENTER.lat, LIMEIRA_CENTER.lon).toFixed(1);
+
+      const record = {
+        ...cityMeta,
+        temp,
+        pressure,
+        humidity,
+        cloudCover,
+        precip15m,
+        peak15m,
+        nextHourRain,
+        cape,
+        gusts,
+        windSpeed,
+        windDir,
+        weatherCode,
+        emoji: decoded.emoji,
+        condition: decoded.label,
+        risk,
+        civilDefense,
+        distKm,
+        threatInfo: null
+      };
+
+      if (!isCenter) {
+        record.threatInfo = evaluateMovingThreatToLimeira(cityMeta, record);
+      }
+
+      return record;
+    }
+
+    async function fetchAllCitiesWeather() {
+      const orderedLocations = [LIMEIRA_CENTER, ...SOLDIER_CITIES];
+      const lats = orderedLocations.map((c) => c.lat).join(',');
+      const lons = orderedLocations.map((c) => c.lon).join(',');
+      const url = `https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lons}&current=temperature_2m,relative_humidity_2m,cloud_cover,precipitation,weather_code,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m&minutely_15=precipitation,cape,wind_gusts_10m,weather_code&hourly=precipitation,wind_gusts_10m&timezone=America%2FSao_Paulo&forecast_days=1`;
+
+      const res = await fetch(url, { cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const payload = await res.json();
+      const list = Array.isArray(payload) ? payload : [payload];
+
+      APP_STATE.limeiraData = buildCityRecord(LIMEIRA_CENTER, list[0], true);
+      APP_STATE.soldiersData = SOLDIER_CITIES.map((city, idx) => buildCityRecord(city, list[idx + 1], false));
+
+      const incomingThreats = APP_STATE.soldiersData
+        .map((s) => s.threatInfo)
+        .filter((t) => t && t.isSevereThreat && t.movingTowardLimeira)
+        .sort((a, b) => a.etaMinutes - b.etaMinutes);
+
+      APP_STATE.activeThreat = incomingThreats[0] || null;
+
+      setText('limeiraSummaryText', `${APP_STATE.limeiraData.emoji} ${APP_STATE.limeiraData.condition} • ☁️ ${APP_STATE.limeiraData.cloudCover}%`);
+      setText('limeiraTempMini', `${APP_STATE.limeiraData.temp}°C`);
+      setText('limeiraPressureMini', `${APP_STATE.limeiraData.pressure} hPa`);
+      setText('limeiraHumidityMini', `${APP_STATE.limeiraData.humidity}%`);
+
+      if (list[0]?.hourly) {
+        updateWeatherChart(list[0].hourly);
+      }
+
+      renderSoldiersGrid();
+      renderSelectedCityPanel();
+      updateCriticalAlertBanner();
+      drawVectorShield();
+
+      if (APP_STATE.activeThreat) {
+        addLog(
+          `ALERTA: Tempestade em ${APP_STATE.activeThreat.cityName} rumo a Limeira (ETA ~${APP_STATE.activeThreat.etaMinutes} min).`,
+          'crit'
+        );
+      } else {
+        addLog(
+          `Muralha varrida (${APP_STATE.soldiersData.length} soldados). Nuvens em Limeira: ${APP_STATE.limeiraData.cloudCover}%.`,
+          'info'
+        );
+      }
+    }
+
+    function toggleStormSimulation() {
+      APP_STATE.isSimulated = !APP_STATE.isSimulated;
+      setText('simulateBtnLabel', APP_STATE.isSimulated ? 'Parar Simulação' : 'Simular Tempestade');
+      if (APP_STATE.isSimulated) {
+        APP_STATE.selectedCityId = 'piracicaba';
+        showToast('Simulando tempestade severa em Piracicaba rumo a Limeira!', 'warn');
+        addLog('Simulação ativada: célula severa em Piracicaba deslocando-se para Limeira.', 'warn');
+      } else {
+        showToast('Simulação encerrada. Retornando aos dados reais.', 'info');
+        addLog('Simulação desativada.', 'info');
+      }
+      fetchAllCitiesWeather().catch(() => {});
+    }
+
+    function shareWhatsAppAlert() {
+      const t = APP_STATE.activeThreat;
+      const lvl = APP_STATE.limeiraData?.civilDefense || getCivilDefenseLevel(0);
+      const originCity = t ? APP_STATE.soldiersData.find((s) => s.id === t.cityId) : null;
+      const originLevel = originCity?.civilDefense || lvl;
+      const nowStr = new Date().toLocaleString('pt-BR', { hour12: false });
+
+      const text = t
+        ? [
+            `🚨 *ALERTA DE TEMPESTADE — STORMGUARD LIMEIRA*`,
+            `🛡️ *${originLevel.label}*`,
+            `🕒 *Horário da detecção:* ${nowStr}`,
+            `📍 *Origem captada:* ${t.cityName} (Setor ${t.sector} • ${t.distKm} km de Limeira)`,
+            `🎯 *Destino / Rota:* Deslocamento em direção a *Limeira - SP*`,
+            `⛈️ *Condição:* ${t.condition} (Risco: *${t.risk}%*)`,
+            `⏱️ *Chegada estimada em Limeira:* *~${t.etaMinutes} minutos*`,
+            `💨 *Velocidade / Rajadas:* *${t.moveSpeedKmh} km/h*${originCity ? ` (Rajadas até *${originCity.gusts} km/h*, Chuva 15m: *${originCity.precip15m.toFixed(1)} mm*, Nuvens: *${originCity.cloudCover}%*)` : ''}`,
+            `⚠️ *Orientação:* ${originLevel.guidance}`
+          ].join('\n')
+        : [
+            `🛡️ *STORMGUARD LIMEIRA — RELATÓRIO DA MURALHA*`,
+            `🕒 *Horário:* ${nowStr}`,
+            `📊 *Status atual:* *${lvl.label}* em Limeira e nas 9 cidades soldados.`,
+            `ℹ️ Nenhuma tempestade severa em deslocamento direto para Limeira no momento.`
+          ].join('\n');
+
+      const encoded = encodeURIComponent(text);
+      window.open(`https://wa.me/?text=${encoded}`, '_blank', 'noopener,noreferrer');
+    }
+
+    async function manualRefreshNow() {
+      const iconEl = document.getElementById('refreshIcon');
+      if (iconEl) iconEl.classList.add('animate-spin');
+
+      APP_STATE.secondsUntilSync = APP_STATE.syncIntervalSec;
+      addLog('Varredura rápida de chuva iniciada na muralha...', 'info');
+
+      try {
+        await Promise.all([
+          fetchAllCitiesWeather(),
+          loadRainViewerStatusOnly()
+        ]);
+        showToast('Análise de chuva atualizada!', 'info');
+      } catch (err) {
+        addLog('Falha na atualização manual: ' + (err?.message || err), 'warn');
+        showToast('Não foi possível atualizar todos os dados agora.', 'warn');
+      } finally {
+        if (iconEl) iconEl.classList.remove('animate-spin');
+      }
+    }
+
+    function cyclePollInterval() {
+      const steps = [60, 30, 15];
+      const idx = steps.indexOf(APP_STATE.syncIntervalSec);
+      const next = steps[(idx + 1) % steps.length];
+      APP_STATE.syncIntervalSec = next;
+      APP_STATE.secondsUntilSync = Math.min(APP_STATE.secondsUntilSync, next);
+      setText('fastPollBtn', `⚡${next}s`);
+      showToast(`Frequência de análise de chuva: a cada ${next}s`, 'info');
+      addLog(`Frequência de varredura alterada para ${next}s.`, 'info');
+    }
+
+    async function loadRainViewerStatusOnly() {
+      try {
+        const res = await fetch('https://api.rainviewer.com/public/weather-maps.json');
+        if (!res.ok) throw new Error(`RainViewer HTTP ${res.status}`);
+        const data = await res.json();
+        const host = data?.host || 'https://tilecache.rainviewer.com';
+
+        const pastRadar = data?.radar?.past || [];
+        const latestRadar = pastRadar[pastRadar.length - 1] || null;
+
+        const satFrames = data?.satellite?.infrared || [];
+        const latestSat = satFrames[satFrames.length - 1] || null;
+
+        const z = 7;
+        const x = 47;
+        const y = 75;
+
+        if (latestSat && latestSat.path) {
+          APP_STATE.realSatelliteUrl = `${host}${latestSat.path}/256/${z}/${x}/${y}/0/0_0.png`;
+        }
+
+        if (latestRadar && latestRadar.path) {
+          APP_STATE.realRadarUrl = `${host}${latestRadar.path}/256/${z}/${x}/${y}/2/1_1.png`;
+          const dt = new Date(latestRadar.time * 1000);
+          setText('radarTimestamp', `Radar ${dt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`);
+        }
+
+        drawVectorShield();
+      } catch (err) {
+        addLog('Satélite/Radar RainViewer indisponível no momento.', 'warn');
+      }
+    }
+
+    function updateClockAndCountdown() {
+      const now = new Date();
+      setText('liveClock', now.toLocaleTimeString('pt-BR', { hour12: false }));
+
+      APP_STATE.secondsUntilSync -= 1;
+      if (APP_STATE.secondsUntilSync <= 0) {
+        APP_STATE.secondsUntilSync = APP_STATE.syncIntervalSec;
+        fetchAllCitiesWeather().catch(() => {});
+        loadRainViewerStatusOnly().catch(() => {});
+      }
+
+      const mins = String(Math.floor(APP_STATE.secondsUntilSync / 60)).padStart(2, '0');
+      const secs = String(APP_STATE.secondsUntilSync % 60).padStart(2, '0');
+      setText('syncCountdown', `${mins}:${secs}`);
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      setupMobileAppSupport();
+      initInteractiveCameraEvents();
+      applyCameraTransform();
+      addLog('Sistema STORMGUARD iniciado para Limeira e 9 cidades soldados.', 'info');
+      fetchAllCitiesWeather().catch((err) => {
+        addLog('Erro ao buscar Open-Meteo: ' + (err?.message || err), 'warn');
+      });
+      loadRainViewerStatusOnly().catch(() => {});
+      updateClockAndCountdown();
+      setInterval(updateClockAndCountdown, 1000);
+    });
+  </script>
+</body>
+</html>
